@@ -58,7 +58,7 @@ if [ "${1:-}" = backup ] || [ ! -f "$STAMP" ] || [ -n "$(find "$STAMP" -mmin +30
   # on the NAS that vanished here except under run/ (OPS-2: the backup keeps what the Mac lost)
   BIG=(--exclude='*.ckpt' --exclude='*.ckpt.*' --exclude=/.cache/ --max-size=2g)
   # never leaves the Mac: the pinned harness (re-downloadable), build scratch, the served copy (synced above)
-  copy "backup data" "${BIG[@]}" --exclude=/bin/ --exclude=/run/push.lock --exclude='/run/*/replay-target/' --exclude=/run/stage/ --exclude=/run/farm/ --exclude=/site/ \
+  copy "backup data" "${BIG[@]}" --exclude=/bin/ --exclude=/engines/ --exclude=/run/push.lock --exclude='/run/*/replay-target/' --exclude=/run/stage/ --exclude=/run/farm/ --exclude=/site/ \
     --exclude=/site.new/ --exclude=/site.old/ --exclude='/run/*/check/' "$DATA/" "rsync://$USER_@$HOST/atelier-backup/data/"
   # each artist's root (studio, notebook, transcripts); Claude Code's own caches stay
   /usr/bin/python3 -c 'import json,sys; [print(k, v["root"]) for k, v in json.load(open(sys.argv[1])).items()]' "$DATA/artists.json" |
