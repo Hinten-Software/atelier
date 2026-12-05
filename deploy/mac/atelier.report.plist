@@ -8,7 +8,7 @@
   <key>ProgramArguments</key>
   <array>
     <string>/opt/homebrew/opt/python@3.13/libexec/bin/python3</string>
-    <string>HOME_DIR/dev/atelier/runner/report.py</string>
+    <string>HOME_DIR/atelier-release/runner/report.py</string>
   </array>
   <key>StartCalendarInterval</key>
   <dict><key>Hour</key><integer>7</integer><key>Minute</key><integer>30</integer></dict>

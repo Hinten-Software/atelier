@@ -9,7 +9,7 @@
   <key>ProgramArguments</key>
   <array>
     <string>/bin/bash</string>
-    <string>HOME_DIR/dev/atelier/tools/push.sh</string>
+    <string>HOME_DIR/atelier-release/tools/push.sh</string>
   </array>
   <key>StartInterval</key><integer>120</integer>
   <key>RunAtLoad</key><true/>

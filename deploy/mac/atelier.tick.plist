@@ -9,7 +9,7 @@
   <key>ProgramArguments</key>
   <array>
     <string>/opt/homebrew/opt/python@3.13/libexec/bin/python3</string>
-    <string>HOME_DIR/dev/atelier/runner/atelier.py</string>
+    <string>HOME_DIR/atelier-release/runner/atelier.py</string>
     <string>tick</string>
   </array>
   <key>StartInterval</key><integer>600</integer>

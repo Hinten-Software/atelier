@@ -22,7 +22,12 @@ The same rule as the owner's other repositories.
 
 ## Running the atelier (runbook)
 
-Everything below runs on the painter host (the Mac). `atelier` is `python3 runner/atelier.py`.
+Everything below runs on the painter host (the Mac). `atelier` is `python3 ~/atelier-release/runner/atelier.py`.
+
+**The release (since 2026-12-05).** The atelier runs from `~/atelier-release`, a checkout of one commit with its
+engine installed under `DATA/engines/<id>/`; launchd's jobs (`deploy/mac/`) point there. The working tree
+(`~/dev/atelier`) is for changes only: nothing in it paints. After a commit (and after `tools/build-engine.sh`, if
+the engine changed), `tools/release.sh` puts it into service; it refuses with uncommitted changes or an open work.
 
 **The runner's Python:** the LaunchAgents (deploy/mac/) run Homebrew's `python@3.13`,
 `/opt/homebrew/opt/python@3.13/libexec/bin/python3`. The runner needs one module beyond the standard library:
@@ -152,7 +157,7 @@ every); the painter is never told a box's name.
 `atelier tick` (deploy/mac/atelier.tick.plist, a LaunchAgent, every 10 minutes and at login) carries the owner's
 standing go: until the time in DATA/run/until, it resumes a work a reboot cut off, and otherwise starts the next
 studio's work when it is that studio's night (one a week: Studio I Sunday, II Tuesday, III Thursday night, so a new
-painting hangs Monday, Wednesday and Friday morning; Studio IV, the commission studio, Saturday night; NIGHTS in runner/atelier.py; the owner, 2026-10-13) and the night
+painting hangs Monday, Wednesday and Friday morning; Studio IV, the commission studio, Saturday night; NIGHTS in runner/catalog.py, or a studio's own "night" in artists.json; the owner, 2026-10-13) and the night
 window is open and today's budget allows (a new work needs $12 of it left, ATELIER_START_USD: about what one costs). A studio that began a work in the last 5 days waits for its next night; a
 work set aside leaves the night free for another start. `atelier next` lists the nights. If Claude's safety classifier stopped a work's
 first reply before any paint was laid, the same work starts afresh in a new session (twice at most; then it is set
@@ -205,7 +210,7 @@ then the words the painter reads. Headings such as Theme, Subject, After and Tec
     atelier now iv --after                     ... once the open work has ended: the tick starts it then, at any hour
                                                and outside the daily cap (run/after; remove the file to drop it)
 
-Its night is Saturday (NIGHTS in runner/atelier.py), so a picture is there on Sunday morning. A night with nothing
+Its night is Saturday (NIGHTS in runner/catalog.py, or a studio's own "night" in artists.json), so a picture is there on Sunday morning. A night with nothing
 waiting is painted free, in the standing shape and with the standing requirements.
 
 ## The owner's essays
