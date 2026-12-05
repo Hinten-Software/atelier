@@ -153,7 +153,8 @@ def works_json(works):
         out.append(pub)
     private = private_artists()
     births = [json.loads(p.read_text()) for p in sorted((DATA / "artists").glob("*/birth.json")) if p.parent.name not in private]
-    return {"works": out, "artists": births}
+    from catalog import LABELS
+    return {"works": out, "artists": births, "models": LABELS}  # the models' names: one table (catalog.py)
 
 
 def externalize_scripts(page: Path):

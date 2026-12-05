@@ -1,7 +1,7 @@
 // The atelier's pages read data/works.json (written by the export) and render it. Everything an artist wrote
 // is set as text, never as HTML (requirements ATL-13).
 const ROMAN = { i: "I", ii: "II", iii: "III" };
-const MODELS = { "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-fable-5-1": "Claude Fable 5.1" };
+const MODELS = { "claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-fable-5-1": "Claude Fable 5.1", "claude-fable-5-2": "Claude Fable 5.2" };  // the fallback: works.json carries the table
 const STATES = {  // the open work's runner state, as a visitor sees it
   sitting: ["painting now", true], resumed: ["painting now", true], prepared: ["about to paint", false],
   between: ["resting between sittings", false], closed: ["resting", false], "limit-wait": ["resting", false],
@@ -40,7 +40,10 @@ const which = (key) => new URLSearchParams(location.search).get(key) || decodeUR
 
 async function data() {
   const r = await fetch("/data/works.json", { cache: "no-store" });
-  return r.ok ? r.json() : { works: [], artists: [] };
+  if (!r.ok) return { works: [], artists: [] };
+  const d = await r.json();
+  Object.assign(MODELS, d.models || {});  // the names as the export has them (runner/catalog.py): one table
+  return d;
 }
 async function looks() {  // the newest look of each work in progress (the viewer's index)
   try { const r = await fetch("/studio/data/sessions.json", { cache: "no-store" }); return r.ok ? r.json() : []; } catch { return []; }

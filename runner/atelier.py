@@ -38,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import CLAUDE, DATA, EFFORTS, LOCAL_URL, REPO, model_id  # noqa: E402
+import catalog  # noqa: E402
 import resources  # noqa: E402
 from studio import Artist, birth, close_easel, registry  # noqa: E402
 from works import (CURRENT, EXPORT_FAILED, RUN, STANDING, STARTS_LEFT, TERMINAL, Work, event, export_now, log,  # noqa: E402
@@ -497,19 +498,16 @@ def classifier_misfire(w: Work) -> bool:
             and not (painted.exists() and "--@ chunk" in painted.read_text()))
 
 
-# the pace (the owner, 2026-10-13: three paintings a week, not two or three a night): each studio paints on its own
-# night of the week, so a new painting hangs on three mornings: Monday (I), Wednesday (II) and Friday (III). Python's
-# weekdays, Monday 0, of the evening the night begins. A work not finished in its night goes on the next nights, as
-# before; a work set aside leaves its studio's night free for another start.
-# Studio IV, the commission studio (2026-11-23): Saturday night, so its picture is there on Sunday morning.
-NIGHTS = {"i": 6, "ii": 1, "iii": 3, "iv": 5}
+# each studio's night of the week: runner/catalog.py (a record's own "night" in artists.json, else its default)
+def studio_nights() -> dict:
+    return catalog.nights(registry())
 
 
 def tonights_studio(t: datetime | None = None) -> str | None:
     """The studio whose night this is: the evening's weekday (after midnight, the night still belongs to the evening)."""
     t = t or datetime.now()
     evening = (t - timedelta(hours=12)).weekday() if t.hour < 12 else t.weekday()
-    return next((a for a, d in NIGHTS.items() if d == evening), None)
+    return next((a for a, d in studio_nights().items() if d == evening), None)
 
 
 def last_start(id: str) -> datetime | None:
@@ -738,8 +736,8 @@ def lineup() -> list[tuple[datetime, str]]:
     if not reg:
         raise SystemExit("no artists yet")
     tonight, nights = this_evening(), []
-    for id in (x for x in reg if x in NIGHTS and not Artist(x).paused):
-        night = datetime.combine(tonight + timedelta(days=(NIGHTS[id] - tonight.weekday()) % 7), datetime.min.time()).replace(hour=23).astimezone()
+    for id in (x for x in reg if x in studio_nights() and not Artist(x).paused):
+        night = datetime.combine(tonight + timedelta(days=(studio_nights()[id] - tonight.weekday()) % 7), datetime.min.time()).replace(hour=23).astimezone()
         while started_lately(id, night):  # painted this week: its night next week
             night += timedelta(days=7)
         nights.append((night, id))
