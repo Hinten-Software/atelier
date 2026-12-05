@@ -587,6 +587,58 @@ def cmd_doctor(a):
     raise SystemExit(1 if bad else 0)
 
 
+def cmd_gc(a):
+    """What can go, and how much it frees; `--delete` removes it. Ground caches (every studio's and the owner's:
+    since 2026-12-05 the replay check writes none), what ended works left in studios and run folders, cargo's
+    build output in other checkouts of this repository, and empty probe folders."""
+    import shutil
+    from config import ROOTS
+    total = 0
+
+    def size(p: Path) -> int:
+        return int(subprocess.run(["/usr/bin/du", "-sk", str(p)], capture_output=True, text=True).stdout.split()[0]) * 1024 if p.exists() else 0
+
+    def go(what: str, n: int, do=None):
+        nonlocal total
+        if n >= 50 * 2**20:
+            total += n
+            print(f"{n / 2**30:7.1f} GB  {what}")
+            if a.delete and do:
+                do()
+    for id in registry():
+        art = Artist(id)
+        go(f"{art.name}: ground cache over {resources.GROUNDS_GB:.0f} GB or of older builds", resources.trim_grounds(art.root, delete=a.delete))
+    own = Path.home() / ".cache" / "claude-paint" / "grounds"
+    go("the owner's ground cache (the replay check no longer uses one)", size(own), lambda: shutil.rmtree(own, ignore_errors=True))
+    o = open_work()
+    for f in sorted(RUN.glob("*/state.json")):
+        if o and o.id == f.parent.name:
+            continue
+        try:
+            w = Work(f.parent.name)
+        except (OSError, ValueError, KeyError, SystemExit):
+            continue
+        latest = max(w.artist.works(), default=None, key=lambda p: int(Path(p).name.split("-")[1])) if w.artist.works() else None
+        mine = latest is not None and Path(latest).name == w.id  # the studio still holds this work
+        left = [w.run / "check", w.run / "replay-target"] + ([*(w.artist.studio / "out" / "easel").glob("*/*.ckpt*")] if mine else [])
+        if w.state["state"] in TERMINAL and "check" in w.state.get("finish_done", []):
+            go(f"{w.id}: saves and check folder of a work that has ended and been checked", sum(size(p) for p in left), w.sweep if mine else
+               lambda w=w: [shutil.rmtree(w.run / d, ignore_errors=True) for d in ("check", "replay-target")])
+    r = subprocess.run(["git", "-C", str(REPO), "worktree", "list", "--porcelain"], capture_output=True, text=True).stdout
+    trees = [Path(l.removeprefix("worktree ")) for l in r.splitlines() if l.startswith("worktree ")]
+    for tree in trees[1:]:  # never the main checkout's (the first listed): the atelier runs on that build
+        t = tree / "engine" / "target"
+        if tree != REPO and t.is_dir() and not t.is_symlink():
+            go(f"cargo's build output in {t.parent.parent}", size(t), lambda t=t: shutil.rmtree(t, ignore_errors=True))
+    for p in sorted(ROOTS.glob("probe*")):
+        if p.is_dir() and not any(f.is_file() for f in p.rglob("*")):
+            if a.delete:
+                shutil.rmtree(p, ignore_errors=True)
+            print(f"    empty  {p}")
+    print(f"{total / 2**30:7.1f} GB  in all" + ("" if a.delete else "  (nothing removed: `atelier gc --delete` does)"))
+    print(f"disk: {resources.free_gb():.0f} GB free")
+
+
 def cmd_recheck(a):
     """Run a work's replay check again (one the machine kept from running, or whose verdict a full disk made):
     a work in finishing goes on from the check; one that has ended gets its record made again, while its studio
@@ -739,6 +791,8 @@ def main():
     wd = sub.add_parser("withdraw")
     wd.add_argument("--why", required=True)
     sub.add_parser("doctor")
+    gc = sub.add_parser("gc")
+    gc.add_argument("--delete", action="store_true")
     rc = sub.add_parser("recheck")
     rc.add_argument("work")
     sub.add_parser("sync")

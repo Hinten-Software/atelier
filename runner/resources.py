@@ -42,3 +42,29 @@ def write_atomic(path: Path, text: str):
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text)
     tmp.replace(path)
+
+
+GROUNDS_GB = float(os.environ.get("ATELIER_GROUNDS_GB", "16"))  # a studio's ground cache, at most
+
+
+def trim_grounds(home: Path, cap_gb: float = GROUNDS_GB, delete: bool = True) -> int:
+    """Bound one ground cache (<home>/.cache/claude-paint/grounds/<build>/<key>.ckpt, 1-8 GB a file; the engine
+    never removes one): the folders of every build but the newest go (an easel only reads its own build's), then
+    the oldest files until what is left is under the cap. Returns the bytes freed (or that would be)."""
+    root = home / ".cache" / "claude-paint" / "grounds"
+    builds = sorted((d for d in root.glob("*") if d.is_dir()), key=lambda d: d.stat().st_mtime)
+    freed = 0
+    for d in builds[:-1]:
+        freed += sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+        if delete:
+            shutil.rmtree(d, ignore_errors=True)
+    files = sorted((f for f in builds[-1].iterdir() if f.is_file()), key=lambda f: f.stat().st_mtime) if builds else []
+    total = sum(f.stat().st_size for f in files)
+    for f in files:
+        if total <= cap_gb * 2**30:
+            break
+        total -= f.stat().st_size
+        freed += f.stat().st_size
+        if delete:
+            f.unlink(missing_ok=True)
+    return freed

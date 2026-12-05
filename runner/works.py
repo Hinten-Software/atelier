@@ -294,6 +294,7 @@ class Work:
         if not painter_easel(box).exists():
             raise SystemExit(f"no painter's easel for the box {box!r} (tools/build-engine.sh builds one per box)")
         stop_check("set aside for the next work")
+        resources.trim_grounds(artist.root)  # the studio's ground cache: this build's only, 16 GB at most
         number = len(artist.works()) + 1
         id = f"{artist.id}-{number:03d}"
         run, pkg = RUN / id, DATA / "works" / id
@@ -817,8 +818,26 @@ class Exporter(threading.Thread):
         self._stop = threading.Event()
 
     def run(self):
+        last = None
         while not self._stop.wait(EXPORT_EVERY):
-            export_now()
+            sig = self.signature()
+            if sig != last or EXPORT_FAILED.exists():  # nothing new to show (the hours of a replay check): no export
+                export_now()
+                last = sig
+
+    @staticmethod
+    def signature() -> tuple:
+        """What the open work has to show: its state and how far its transcripts have grown."""
+        try:
+            cur = CURRENT.read_text().strip() if CURRENT.exists() else ""
+            if not cur:
+                return ("",)
+            sf = RUN / cur / "state.json"
+            sizes = [Path(r["transcript"]).stat().st_size if Path(r["transcript"]).exists() else 0
+                     for r in json.loads(sf.read_text())["sittings"]]
+            return (cur, sf.stat().st_mtime_ns, *sizes)
+        except (OSError, ValueError, KeyError):
+            return (time.time(),)  # can't tell: export
 
     def stop(self):
         self._stop.set()

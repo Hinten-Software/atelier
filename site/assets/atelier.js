@@ -31,7 +31,8 @@ const season = (iso) => {
 const finalImg = (w, small) => `/studio/data/${w.viewer}/${small ? "final-t.jpg" : "final.jpg"}`;
 const fullImg = (w) => `/studio/data/${w.viewer}/final-f.jpg`;  // the whole painting, every pixel
 // a zoomed page or a dense screen takes the full-size copy by itself; the plain one serves everyone else
-const srcsetOf = (w) => w.px ? `${finalImg(w)} 1600w, ${fullImg(w)} ${w.px}w` : "";
+const midImg = (w) => w.px > 2880 ? `, /studio/data/${w.viewer}/final-m.jpg 2880w` : "";  // dense screens: not the whole 4800
+const srcsetOf = (w) => w.px ? `${finalImg(w)} 1600w${midImg(w)}, ${fullImg(w)} ${w.px}w` : "";
 const closeUp = (w) => ({ src: finalImg(w), srcset: srcsetOf(w), full: w.px ? fullImg(w) : null, px: w.px, title: w.title || "Untitled", href: workHref(w), measure: measure(w) });
 const workHref = (w) => `/work/${encodeURIComponent(w.id)}/`;
 // what a page is about: its own address (/walls/iii/, /work/iii-010/, /essays/<name>/), or the older ?s=, ?w=, ?e=

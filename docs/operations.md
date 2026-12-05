@@ -104,9 +104,11 @@ What grows, and what removes it:
   ended and its check has a verdict (`Work.sweep`); kept while a check is still to run (it compares with the save);
 - the check's folder (`run/<work>/check`) and `replay-target`: the same;
 - the replay's ground cache: none any more (`EASEL_GROUND_CACHE=off` for the check);
-- the painters' ground caches (`<root>/.cache/claude-paint/grounds/<build>/`): NOT bounded yet. After an engine
-  build, the folders of older builds are dead: delete them. A ground is rebuilt when missing;
-- `engine/target` in worktrees and other checkouts: delete after the merge (`git worktree remove`);
+- the painters' ground caches (`<root>/.cache/claude-paint/grounds/<build>/`): trimmed when the studio's next work
+  starts, to the newest build's folder and 16 GB (`resources.trim_grounds`, `ATELIER_GROUNDS_GB`);
+- `engine/target` in worktrees and other checkouts, the owner's own ground cache, leftovers of ended works:
+  `atelier gc` lists them with their sizes, `atelier gc --delete` removes them. It never touches the main
+  checkout's build. Run it after a merge of an engine sync;
 - checkpoints and caches are not backed up (`tools/push.sh`: `*.ckpt`, `/.cache/`, nothing over 2 GB).
 
 Seeing it: `atelier status` and `atelier doctor` print the free space, works that have not ended, and what a night
@@ -122,6 +124,7 @@ Stuck work:
 - **ended, but its verdict came from a full disk** ("the log doesn't replay" with `replay complete: N/N`):
   `atelier recheck <work>`, before the studio's next work clears the studio.
 - **not ended and not the open work** (no `run/current`): the tick takes the newest such work up again by itself.
+- **`atelier now` asks for probes** after any change to the runner: as before (`--without-probes` or run them).
 - **export failing**: `run/export-failed` holds the end of the error; `atelier export` runs it by hand.
 
 ## Taking a newer claude-paint

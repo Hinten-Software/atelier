@@ -32,6 +32,7 @@ def work_href(w): return f"/work/{w['id']}/"
 def walls_href(a): return f"/walls/{a}/"
 def essay_href(e): return f"/essays/{e['name']}/"
 def final_img(w, small=False): return f"/studio/data/{w['viewer']}/{'final-t.jpg' if small else 'final.jpg'}"
+def mid(w): return f", /studio/data/{w['viewer']}/final-m.jpg 2880w" if (w.get("px") or 0) > 2880 else ""
 
 
 def day(iso):
@@ -157,7 +158,7 @@ def walls(d, looks, a):
 
 def work(w, essays):
     t = esc(w.get("title") or "Untitled")
-    src = f' srcset="{final_img(w)} 1600w, /studio/data/{w["viewer"]}/final-f.jpg {w["px"]}w" sizes="(max-width: 1100px) 100vw, 1068px"' if w.get("px") else ""
+    src = f' srcset="{final_img(w)} 1600w{mid(w)}, /studio/data/{w["viewer"]}/final-f.jpg {w["px"]}w" sizes="(max-width: 1100px) 100vw, 1068px"' if w.get("px") else ""
     out = f'<div class="piece"><img src="{final_img(w)}" alt="{t}"{src}>{label(w)}</div>'
     out += f'<p class="actions"><a href="/studio/?p={w["viewer"]}">Watch it being painted</a></p>'
     facts = ""

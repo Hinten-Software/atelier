@@ -27,7 +27,7 @@ FARM = WORK / "run" / "farm"
 # what may be published (REC-8): the viewer, its data per work (events, looks and their web copies, the painting's
 # log), the final renders, works.json
 ALLOWED = re.compile(r"^(studio/(index\.html|data/sessions\.json|data/w-[a-z]+-\d{3}/(events\.json|"
-                     r"(img|t|v)/\d+\.(png|jpg|webp)|file/paintings/lua/painting\.lua|final\.png|final(-t|-f)?\.jpg)|viewer-\d+\.js|data/walls-[a-z]+/\d+\.jpg))$|^data/(works|essays)\.json$"
+                     r"(img|t|v)/\d+\.(png|jpg|webp)|file/paintings/lua/painting\.lua|final(-t|-m|-f)?\.jpg)|viewer-\d+\.js|data/walls-[a-z]+/\d+\.jpg))$|^data/(works|essays)\.json$"
                      # the atelier's own pages (site/ in the repository)
                      r"|^(index\.html|robots\.txt|favicon\.(png|ico)|apple-touch-icon\.png|(about|walls|work|notes|essays)/index\.html|assets/atelier\.(css|js))$"
                      # their pages of their own, the site's map and its summary for language models (runner/pages.py)
@@ -36,7 +36,8 @@ NOTES_SETTINGS = DATA / "notes.json"  # {"sitekey": "<the Turnstile widget's pub
 PAGES = REPO / "site"
 # the walls' and the door's copies of a finished painting, and its full size (None) for a close look: a JPEG of the
 # whole painting, a fifth to a tenth of the PNG (2026-10-13: 0.8-2.6 MB at 4800 px)
-FINAL_WEB = {"final.jpg": 1600, "final-t.jpg": 640, "final-f.jpg": None}
+# final-m.jpg (since 2026-12-05): between the page's 1600 px and the whole 4800, for dense screens
+FINAL_WEB = {"final.jpg": 1600, "final-t.jpg": 640, "final-m.jpg": 2880, "final-f.jpg": None}
 PUBLIC_MANIFEST = ("id", "studio", "number", "title", "mode", "theme", "box", "start", "end", "model", "effort", "claude_code",
                    "replay_verified", "finished", "contaminated")
 CANARY = "35396958-eb10-44fe-8f7d-0720fe551f10"  # public on purpose (README, every page: REC-9)
@@ -218,11 +219,25 @@ def blocked(hits: list[str]) -> int:
     return 2
 
 
+def clone(src, dst):
+    """A copy that shares the file's blocks (macOS clonefile); an ordinary copy anywhere else (the NAS's publisher)."""
+    try:
+        import ctypes
+        import os
+        if ctypes.CDLL(None, use_errno=True).clonefile(os.fsencode(src), os.fsencode(dst), 0) == 0:
+            return dst
+    except (AttributeError, OSError):
+        pass
+    return shutil.copy2(src, dst)
+
+
 def publish():
     """Swap the scanned stage in as the site, without its dot-files (the exporter's file list)."""
     new = WORK / "site.new"
     shutil.rmtree(new, ignore_errors=True)
-    shutil.copytree(STAGE, new, ignore=shutil.ignore_patterns(".*", *NAS_OWN))
+    # by clone where the file system has one (APFS): no bytes are copied, so an export no longer rewrites the whole
+    # site (1.5 GB every 2 minutes while a runner lived)
+    shutil.copytree(STAGE, new, ignore=shutil.ignore_patterns(".*", *NAS_OWN), copy_function=clone)
     old = WORK / "site.old"
     shutil.rmtree(old, ignore_errors=True)
     if SITE.exists():
@@ -248,7 +263,9 @@ def main() -> int:
             (data / "file" / "paintings" / "lua").mkdir(parents=True, exist_ok=True)
             (data / "file" / "paintings" / "lua" / "painting.lua").write_bytes(log.read_bytes())
         if (w / "final.png").exists():
-            shutil.copy2(w / "final.png", data / "final.png")
+            # the lossless original stays in the package: no page links it (451 MB of the site until 2026-12-05);
+            # final-f.jpg is the whole painting in public
+            (data / "final.png").unlink(missing_ok=True)
             web_finals(w / "final.png", data)
         ev = data / "events.json"  # the studio's path names its root on this machine: published as "studio"
         ev.write_text(re.sub(r"/Users/Shared/[a-z0-9]+/studio", "studio", ev.read_text()))
