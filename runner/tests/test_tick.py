@@ -14,6 +14,8 @@ sys.path.insert(0, str(HERE.parent))
 import atelier  # noqa: E402
 import budget  # noqa: E402
 
+atelier.doctor = lambda: []  # the night's preconditions (token, easels, Pillow): not this test's
+
 failed = 0
 started = []
 
@@ -185,6 +187,25 @@ def main():
         check("$10.38 left of the day: nothing starts", tick() == [])
         budget.spent_today = lambda: 7.0
         check("$13 left: the work starts", tick() == ["i"])
+        # no new work on a disk without room for one (2026-12-04: a full disk orphaned iii-016)
+        os.environ |= {"ATELIER_TEST": "1", "ATELIER_FAKE_FREE_GB": "20"}
+        check("20 GB free: nothing starts", tick() == [])
+        os.environ.pop("ATELIER_FAKE_FREE_GB"), os.environ.pop("ATELIER_TEST")
+        check("... and with room it starts", tick() == ["i"])
+
+        class W:  # the tick's own resumes of one work are bounded
+            id = "x-001"
+            state = {"state": "finishing", "sittings": [], "finish_done": []}
+
+            def save(self):
+                pass
+        w, n = W(), 0
+        for _ in range(6):
+            (w.state.get("auto_resume") or {}).update(next=None)  # as if the wait had passed
+            n += atelier.may_auto_resume(w)
+        check("a work resumed three times without progress is parked", n == 3 and w.state["auto_resume"].get("parked"), w.state)
+        w.state["finish_done"].append("canvas")
+        check("... progress starts the count again", atelier.may_auto_resume(w))
         atelier.open_work, budget.spent_today, budget.daily_cap, atelier.started_lately, atelier.tonights_studio = keep
         # a failed export is tried again by the tick
         exported = []

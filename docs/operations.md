@@ -84,6 +84,46 @@ any change is an atelier event (history.md).
   `atelier resume --clear "what was found and fixed"` (the work stays contaminated: not hung, not
   exported) or leave it. The artist's notebook edits from that sitting are already rolled back.
 
+## Disk, and what to do when something is stuck (since 2026-12-05)
+
+On 2026-12-04 the Mac's disk filled: ground caches, easel saves and check folders that nothing removed. A work was
+orphaned, every export failed and the report could not be written. Since then (`runner/resources.py`):
+
+| Step | Needs free | Else |
+|---|---|---|
+| a new work | 60 GB | the tick starts none (`run/no-start`, history.md, the report); `atelier paint/now` refuse |
+| a sitting | 40 GB | the runner stops, the work stays open; the tick resumes it when there is room |
+| a replay check | 30 GB | `check: not run: the machine: ...`; not marked done; `atelier recheck <work>` |
+| an export | 5 GB | not run; `run/export-failed`; the tick tries again |
+
+A replay under way is stopped when 8 GB are left. `ATELIER_FLOOR_WORK` etc. override a floor.
+
+What grows, and what removes it:
+
+- the easel's saves in a studio (`out/easel/*/live.ckpt` 9-16 GB, `replay.ckpt` 4-6 GB): removed when the work has
+  ended and its check has a verdict (`Work.sweep`); kept while a check is still to run (it compares with the save);
+- the check's folder (`run/<work>/check`) and `replay-target`: the same;
+- the replay's ground cache: none any more (`EASEL_GROUND_CACHE=off` for the check);
+- the painters' ground caches (`<root>/.cache/claude-paint/grounds/<build>/`): NOT bounded yet. After an engine
+  build, the folders of older builds are dead: delete them. A ground is rebuilt when missing;
+- `engine/target` in worktrees and other checkouts: delete after the merge (`git worktree remove`);
+- checkpoints and caches are not backed up (`tools/push.sh`: `*.ckpt`, `/.cache/`, nothing over 2 GB).
+
+Seeing it: `atelier status` and `atelier doctor` print the free space, works that have not ended, and what a night
+lacks. The morning report has a Machine section and notifies before it writes its file. `tools/push.sh` sends
+`heartbeat.txt` to the backup share every 2 minutes (time, free GB, open work): a time more than a few minutes old
+means the Mac or its disk is in trouble. Under 40 GB it shows a notification, at most every 6 hours.
+
+Stuck work:
+
+- **parked** (`atelier status` says PARKED): the tick resumed it three times (after 10, 30, 120 minutes) without
+  progress. Remove the cause (see `run/<work>/runner.out`), then `atelier resume`.
+- **in finishing, check not run for the machine**: make room, then `atelier recheck <work>`.
+- **ended, but its verdict came from a full disk** ("the log doesn't replay" with `replay complete: N/N`):
+  `atelier recheck <work>`, before the studio's next work clears the studio.
+- **not ended and not the open work** (no `run/current`): the tick takes the newest such work up again by itself.
+- **export failing**: `run/export-failed` holds the end of the error; `atelier export` runs it by hand.
+
 ## Taking a newer claude-paint
 
 Alice develops claude-paint actively; syncing is routine: UPSTREAM.md "Taking a newer claude-paint" (import onto the

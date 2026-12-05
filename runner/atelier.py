@@ -38,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config import CLAUDE, DATA, EFFORTS, LOCAL_URL, REPO, model_id  # noqa: E402
+import resources  # noqa: E402
 from studio import Artist, birth, close_easel, registry  # noqa: E402
 from works import (CURRENT, EXPORT_FAILED, RUN, STANDING, STARTS_LEFT, TERMINAL, Work, event, export_now, log,  # noqa: E402
                    settle_check)
@@ -52,7 +53,61 @@ def alive(pid: int) -> bool:
 
 
 def open_work() -> Work | None:
-    return Work(CURRENT.read_text().strip()) if CURRENT.exists() else None
+    try:
+        return Work(CURRENT.read_text().strip()) if CURRENT.exists() else None
+    except (OSError, ValueError, KeyError) as e:  # an empty or broken run/current or state: said, not a traceback a tick
+        log(f"run/current or its work's state can't be read ({type(e).__name__}: {e}); it needs a person")
+        raise SystemExit(1)
+
+
+def orphans() -> list[str]:
+    """Works that have not ended and that run/current doesn't name (iii-016, 2026-12-04): newest first."""
+    cur = CURRENT.read_text().strip() if CURRENT.exists() else None
+    out = []
+    for f in sorted(RUN.glob("*/state.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+        try:
+            st = json.loads(f.read_text()).get("state")
+        except (OSError, ValueError):
+            continue
+        if st not in TERMINAL and f.parent.name != cur:
+            out.append(f.parent.name)
+    return out
+
+
+def adopt_orphan():
+    """With no open work, the newest work that hasn't ended becomes the open one again (the tick)."""
+    if not CURRENT.exists() and (o := orphans()):
+        resources.write_atomic(CURRENT, o[0])
+        log(f"tick: {o[0]} had not ended but was no longer the open work; it is again")
+        event(f"work {o[0]}: found open with no run/current; taken up again by the tick")
+
+
+RESUME_WAITS = (10, 30, 120)  # minutes before the tick's 2nd, 3rd try and after the 3rd: then it waits for a person
+
+
+def may_auto_resume(w: Work) -> bool:
+    """The tick's own resumes of one work, bounded: three tries without progress (the same state, sittings and
+    finish steps), further apart each time, then parked for a person (2026-12-04: ten resumes of iii-016 in a day,
+    each a 26-minute replay onto a full disk). A resume by a person (`atelier resume`) clears it."""
+    sig = f"{w.state['state']}:{len(w.state['sittings'])}:{len(w.state.get('finish_done', []))}"
+    r = w.state.get("auto_resume") or {}
+    if r.get("sig") != sig:
+        r = {"sig": sig, "n": 0, "next": None}
+    if r["n"] >= len(RESUME_WAITS):
+        if not r.get("parked"):
+            r["parked"] = datetime.now().isoformat(timespec="seconds")
+            w.state["auto_resume"] = r
+            w.save()
+            log(f"tick: {w.id} was resumed {r['n']} times in {w.state['state']} without progress; it waits for a person")
+            event(f"work {w.id}: parked after {r['n']} resumes without progress; it needs a person (atelier status)")
+        return False
+    if r["next"] and datetime.now().astimezone() < datetime.fromisoformat(r["next"]):
+        return False
+    r["next"] = (datetime.now().astimezone() + timedelta(minutes=RESUME_WAITS[r["n"]])).isoformat(timespec="seconds")
+    r["n"] += 1
+    w.state["auto_resume"] = r
+    w.save()
+    return True
 
 
 def runner_alive(w: Work) -> bool:
@@ -223,10 +278,15 @@ def cmd_status(a):
     import budget
     print(f"today: ${budget.spent_today():.2f} of ${budget.daily_cap():.0f}; painting window {budget.window()} "
           f"({'open' if budget.in_window() else 'closed'})")
+    print(f"disk: {resources.free_gb():.0f} GB free" + (f" (LOW: a new work needs {resources.floor('work'):.0f})" if resources.short("work") else ""))
+    for o in orphans():
+        print(f"NOT ENDED and not the open work: {o} (the tick takes it up again; `atelier recheck {o}` if its check failed on the machine)")
     w = open_work()
     if not w:
         print("no open work")
         return
+    if (w.state.get("auto_resume") or {}).get("parked"):
+        print(f"PARKED: the tick resumed {w.id} three times without progress; `atelier resume` once the cause is gone")
     print(f"this work: ${budget.spent_on(w.id):.2f} of ${budget.WORK_USD:.0f}"
           + (f"; studio closed until {w.state.get('closed_until')} ({w.state.get('closed_why')})" if w.state["state"] == "closed" else ""))
     st = w.state["state"]
@@ -245,6 +305,8 @@ def cmd_resume(a):
         raise SystemExit("no open work")
     if runner_alive(w):
         raise SystemExit(f"{w.id}: the runner is still going")
+    if getattr(a, "by", None) is None:  # a person's resume: the tick's count of its own starts again
+        w.state.pop("auto_resume", None)
     st = w.state["state"]
     if st == "stopped":
         if not a.clear:
@@ -253,7 +315,7 @@ def cmd_resume(a):
     elif st in TERMINAL:
         raise SystemExit(f"{w.id} is {st}")
     elif st == "finishing":  # the artist had finished: finish it, never a new sitting (QA Q8)
-        event(f"work {w.id}: finishing resumed by a person")
+        event(f"work {w.id}: finishing resumed by {getattr(a, 'by', 'a person')}")
         detach(w)
         return
     elif st in ("sitting", "interrupted"):
@@ -261,7 +323,7 @@ def cmd_resume(a):
         if last and not last.get("how"):  # the sitting the reboot or the runner's death cut off
             last.update(how="interrupted", end=last.get("end") or "unknown")
         w.state["involuntary"] += 1
-        event(f"work {w.id} resumed by a person after an interruption")
+        event(f"work {w.id} resumed by {getattr(a, 'by', 'a person')} after an interruption")
     w.set("resumed")
     detach(w)
 
@@ -304,6 +366,7 @@ def cmd_tick(a):
         export_now()
     close_run()
     settle_check()
+    adopt_orphan()
     if start_after():
         return
     if not STANDING.exists() or datetime.now().astimezone() >= datetime.fromisoformat(STANDING.read_text().strip()):
@@ -341,8 +404,10 @@ def cmd_tick(a):
                 return
             log(f"tick: {w.id} was stopped by the white-room audit; it waits for a person")
             return
+        if resources.short("check" if w.state["state"] == "finishing" else "sitting") or not may_auto_resume(w):
+            return  # no room for it now (the report says so), or parked for a person
         log(f"tick: {w.id} has no runner; resuming it")
-        cmd_resume(argparse.Namespace(clear=None))
+        cmd_resume(argparse.Namespace(clear=None, by="the tick"))
         return
     starts = int(STARTS_LEFT.read_text().strip()) if STARTS_LEFT.exists() else None
     if starts is not None and starts <= 0:  # the open work, if any, goes on; nothing new starts
@@ -364,6 +429,17 @@ def cmd_tick(a):
     id = tonights_studio()
     if id is None or id not in registry() or Artist(id).paused or started_lately(id):
         return
+    if (why := resources.short("work")) or (why := "; ".join(doctor())):
+        flag = RUN / "no-start"  # said once a night, not every 10 minutes
+        if not flag.exists() or flag.read_text().strip() != f"{datetime.now():%F} {why}":
+            log(f"tick: no new work tonight yet: {why}")
+            event(f"no work started for {Artist(id).name}: {why}")
+            try:
+                resources.write_atomic(flag, f"{datetime.now():%F} {why}\n")
+            except OSError:
+                pass
+        return
+    (RUN / "no-start").unlink(missing_ok=True)
     n = len(Artist(id).works())
     log(f"tick: starting {Artist(id).name}'s work {n + 1} (the owner's standing go until {STANDING.read_text().strip()}"
         + (f", {starts - 1} more after this)" if starts is not None else ")"))
@@ -482,6 +558,71 @@ def auto_withdrawn_today() -> int:
                if l.startswith(f"- {date.today():%Y-%m-%d}") and "withdrawn by the tick, not finished: auto:" in l)
 
 
+def doctor() -> list[str]:
+    """What a night needs and doesn't have (the tick asks before a new work; `atelier doctor` prints it). Each of
+    these has stopped a night before: Pillow gone after a brew upgrade (2026-11-15), a full disk (2026-12-04)."""
+    from config import CLAUDE, EASEL_MCP, NODE, PAINTER_EASEL, REPLAY_EASEL, TOKEN
+    bad = []
+    if why := resources.short("work"):
+        bad.append(why)
+    try:
+        import PIL  # noqa: F401  (the export's web copies)
+    except ImportError:
+        bad.append(f"Pillow is missing from {sys.executable} (the export needs it)")
+    for what, p in (("Claude Code", CLAUDE), ("node", NODE), ("the easel's MCP server", EASEL_MCP),
+                    ("the painter's easel", PAINTER_EASEL), ("the replay easel", REPLAY_EASEL)):
+        if not Path(p).exists():
+            bad.append(f"{what} is missing ({p})")
+    if not (TOKEN.exists() and TOKEN.read_text().strip()):
+        bad.append(f"no login token ({TOKEN}: tools/save-token.sh)")
+    return bad
+
+
+def cmd_doctor(a):
+    bad = doctor()
+    print(f"disk: {resources.free_gb():.0f} GB free (a new work needs {resources.floor('work'):.0f})")
+    for o in orphans():
+        print(f"open with no run/current: {o} (the tick takes the newest up again)")
+    print("\n".join(f"MISSING: {b}" for b in bad) if bad else "a night can start")
+    raise SystemExit(1 if bad else 0)
+
+
+def cmd_recheck(a):
+    """Run a work's replay check again (one the machine kept from running, or whose verdict a full disk made):
+    a work in finishing goes on from the check; one that has ended gets its record made again, while its studio
+    still holds it (the studio's next work clears it)."""
+    try:
+        w = Work(a.work)
+    except (OSError, ValueError):
+        raise SystemExit(f"no work {a.work!r}")
+    if (o := open_work()) and (o.id != w.id or runner_alive(o)):
+        raise SystemExit(f"a work is open ({o.id}): a replay beside a painter's easel outgrows the machine")
+    if why := resources.short("check"):
+        raise SystemExit(f"no check now: {why}")
+    log_, pkg_log = w.artist.studio / "paintings" / "lua" / "painting.lua", w.pkg / "painting.lua"
+    if not log_.exists() or (pkg_log.exists() and log_.read_bytes() != pkg_log.read_bytes()):
+        raise SystemExit(f"{w.artist.name}'s studio no longer holds {w.id} (its log there differs from the work's)")
+    done = w.state.setdefault("finish_done", [])
+    old = w.state.get("verdict")
+    if "check" in done:
+        done.remove("check")
+    w.state.pop("auto_resume", None)
+    w.save()
+    event(f"work {w.id}: replay check run again by a person (it was: {old})")
+    if w.state["state"] == "finishing":
+        if not CURRENT.exists():
+            resources.write_atomic(CURRENT, w.id)
+        detach(w)
+    elif w.state["state"] in TERMINAL:
+        w.check()
+        w.sweep()
+        export_now()
+        event(f"work {w.id}: replay {w.state['verdict']}")
+        print(f"{w.id}: {w.state['verdict']}")
+    else:
+        raise SystemExit(f"{w.id} is {w.state['state']}: `atelier resume` continues it")
+
+
 def cmd_withdraw(a):
     """A work the audit stopped, ended by a person instead of resumed: not finished, contaminated (never public), its
     reason in its manifest and in history.md. Its notebook edits were rolled back when it stopped."""
@@ -597,6 +738,9 @@ def main():
     sub.add_parser("boxes")
     wd = sub.add_parser("withdraw")
     wd.add_argument("--why", required=True)
+    sub.add_parser("doctor")
+    rc = sub.add_parser("recheck")
+    rc.add_argument("work")
     sub.add_parser("sync")
     sub.add_parser("backup")
     a = p.parse_args()

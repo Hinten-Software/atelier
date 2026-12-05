@@ -107,6 +107,8 @@ def artist_env(config_dir: Path, root: Path | None = None, local: dict | None = 
     ({"url", "model"}): every request goes to that server, the background ones too, and no login or token is given."""
     env = {
         "PATH": "/usr/bin:/bin",
+        # without the token (the owner's keychain login) HOME is the owner's own: the tick starts no work so
+        # (atelier.py doctor); only a start by hand can
         "HOME": str(root) if (root and (TOKEN.exists() or local)) else str(Path.home()),
         "LANG": "en_US.UTF-8",
         "CLAUDE_CONFIG_DIR": str(config_dir),

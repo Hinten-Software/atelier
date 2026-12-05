@@ -87,6 +87,13 @@ replayplatform=$os-$arch
 t0=$(date +%s)
 if ! out=$(cd "$work" && E run "$work/paintings/lua/painting.lua" --out "$work/replayed.png" --checkpoint-out "$work/out/easel/painting/live.ckpt" 2>&1); then
   echo "$out"
+  # atelier: a replay that ran every chunk and then could not write its result, or met a full disk, says nothing
+  # about the log (2026-11-27 to 12-04: four works got "the log doesn't replay" from a full disk). The runner
+  # (works.py NOT_RUN) keeps such a check open to be run again.
+  if echo "$out" | grep -q "replay complete: $chunks/$chunks chunks" || echo "$out" | grep -qiE 'No space left|os error 28|Disk quota'; then
+    echo "check: not run: the machine: the replay could not write its result ($(echo "$out" | grep -iE 'error|No space' | tail -1 | cut -c1-200))"
+    exit 3
+  fi
   echo "check: FAILED: the log doesn't replay ($(echo "$out" | tail -1))"
   exit 1
 fi

@@ -20,6 +20,7 @@ from pathlib import Path
 
 import audit
 import budget
+import resources
 import commission
 from config import (CHECK_PAINTING, CLAUDE, CLAUDE_VERSION, CONTEXT_LIMIT, CRASH_WAITS, DATA, EASEL_MCP, LIMIT_GIVE_UP_S,
                     LIMIT_RETRY_S, LOCAL_MAX_SITTINGS, LOCAL_UNPAINTED, LOCAL_NOT_READY_RETRY_S, MAX_INVOLUNTARY, NODE, DEFAULT_BOX,
@@ -55,15 +56,21 @@ def standing_until() -> datetime | None:
 def log(msg: str):
     line = f"{time.strftime('%F %T')} {msg}"
     print(line, flush=True)
-    RUN.mkdir(parents=True, exist_ok=True)
-    with open(RUN / "runner.log", "a") as f:
-        f.write(line + "\n")
+    try:  # never raises: a log that can't be written (a full disk) must not end what it reports on (iii-016)
+        RUN.mkdir(parents=True, exist_ok=True)
+        with open(RUN / "runner.log", "a") as f:
+            f.write(line + "\n")
+    except OSError:
+        pass
 
 
 def event(msg: str):
     """A dated atelier event (history.md: ENG-5, EXP-10)."""
-    with open(DATA / "history.md", "a") as f:
-        f.write(f"- {time.strftime('%F %H:%M')} {msg}\n")
+    try:  # never raises (as log)
+        with open(DATA / "history.md", "a") as f:
+            f.write(f"- {time.strftime('%F %H:%M')} {msg}\n")
+    except OSError as e:
+        log(f"history.md could not be written ({e}): {msg}")
 
 
 def messages() -> dict:
@@ -141,6 +148,11 @@ CHECK_RUNNING = RUN / "check.json"   # the check running now: its work, its proc
 CHECK_STOP = RUN / "check-stop"      # why it was stopped from outside (stop_check)
 
 
+# a check that a fault of the machine kept from running (a full disk, a result that couldn't be written): it says
+# nothing about the painting, is not marked done, and `atelier recheck` runs it again
+NOT_RUN = "check: not run: the machine: "
+
+
 def check_max_gb() -> float:
     """The most memory a replay may take: ATELIER_CHECK_MAX_GB, else one and a half times the machine's own."""
     if os.environ.get("ATELIER_CHECK_MAX_GB"):
@@ -167,7 +179,7 @@ def run_check(cmd: list[str], env: dict, work: str) -> tuple[str, str | None]:
     CHECK_STOP.unlink(missing_ok=True)
     with open(out, "w") as f:
         p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, env=env, start_new_session=True)
-    CHECK_RUNNING.write_text(json.dumps({"work": work, "pgid": p.pid, "runner": os.getpid(), "boot": boot_time()}))
+    resources.write_atomic(CHECK_RUNNING, json.dumps({"work": work, "pgid": p.pid, "runner": os.getpid(), "boot": boot_time()}))
     t0, stopped, polls = time.time(), None, 0
     try:
         while True:
@@ -181,6 +193,8 @@ def run_check(cmd: list[str], env: dict, work: str) -> tuple[str, str | None]:
             elif polls % 4 == 0 and (gb := footprint_gb(p.pid)) > check_max_gb():
                 stopped = (f"check: not run to the end: the replay held {gb:.0f} GB of memory after "
                            f"{(time.time() - t0) / 3600:.1f} h, more than the {check_max_gb():.0f} GB it may here")
+            elif polls % 4 == 0 and (why := resources.short("running")):
+                stopped = f"{NOT_RUN}{why}"
             if stopped:
                 end_check(p.pid)
                 p.wait()
@@ -267,6 +281,8 @@ class Work:
                model: str | None = None, effort: str | None = None, commission_name: str | None = None) -> "Work":
         if CURRENT.exists():
             raise SystemExit(f"a work is open: {CURRENT.read_text().strip()} (atelier status)")
+        if why := resources.short("work"):
+            raise SystemExit(f"no new work: {why}")
         # a studio that paints what the owner asks for: the commission named, the words given (--theme), the first
         # one waiting, or none (runner/commission.py); in any other studio a commission is refused
         com = None
@@ -314,8 +330,8 @@ class Work:
         state |= {k: v for k, v in (("model", model), ("effort", effort)) if v}
         if com:
             state["commission"] = commission.record(com)
-        (run / "state.json").write_text(json.dumps(state, indent=1))
-        CURRENT.write_text(id)
+        resources.write_atomic(run / "state.json", json.dumps(state, indent=1))
+        resources.write_atomic(CURRENT, id)
         if com:
             commission.done(artist.id, com, id)
         log(f"{id}: prepared for {artist.name} ({state['mode']}), started by {started_by}")
@@ -346,7 +362,7 @@ class Work:
     def go(self):
         """Carry the work through its sittings to the walls (5.10). Returns when it is finished, not finished, or
         stopped for the operator."""
-        (self.run / "runner.pid").write_text(json.dumps({"pid": os.getpid(), "boot": boot_time()}))
+        resources.write_atomic(self.run / "runner.pid", json.dumps({"pid": os.getpid(), "boot": boot_time()}))
         subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])  # OPS-6
         exporter = Exporter()
         exporter.start()
@@ -369,6 +385,10 @@ class Work:
                 elif (until := standing_until()) and datetime.now().astimezone() >= until:
                     # the owner's go has ended: no new sitting (one already going finishes); the work stays open
                     log(f"{self.id}: the standing go ended {until:%F %H:%M}; no new sitting, the runner stops, the work stays open")
+                    raise SystemExit(0)
+                elif why := resources.short("sitting"):
+                    # the work stays open as it is; the tick resumes it once there is room (atelier.py auto_resume)
+                    log(f"{self.id}: no sitting: {why}; the runner stops, the work stays open")
                     raise SystemExit(0)
                 else:
                     self.sitting()
@@ -475,7 +495,7 @@ class Work:
             watch.start()
             rc = proc.wait()
             watch.stop()
-        rec.update(end=now(), exit=rc, date_shown=watch.date_shown, usd=round(watch.meter.usd, 4))
+        rec.update(end=now(), exit=rc, date_shown=watch.date_shown, usd=round(watch.meter.usd, 4), peak_gb=round(watch.peak_gb, 1))
         budget.spend(watch.meter.usd, self.id)
         result = last_result(stream)
         text = ((result or {}).get("result") or "") + "\n" + errf.read_text(errors="replace")
@@ -553,16 +573,19 @@ class Work:
             # the painter's canvas, saved when the easel closed, if it holds every chunk of the log (a close that never
             # came leaves an earlier one's)
             live = s / "out" / "easel" / "painting" / "live.png"
-            log = s / "paintings" / "lua" / "painting.lua"
+            lua = s / "paintings" / "lua" / "painting.lua"
             held = re.search(r"^chunks (\d+)$", (live.with_suffix(".txt").read_text() if live.with_suffix(".txt").exists() else ""), re.M)
-            if held and log.exists() and int(held[1]) == len(re.findall(r"^--@ chunk", log.read_text(), re.M)) and live.exists():
+            if held and lua.exists() and int(held[1]) == len(re.findall(r"^--@ chunk", lua.read_text(), re.M)) and live.exists():
                 shutil.copy2(live, pkg / "final.png")
                 self.state["final_from"] = "live"
             self.state["canvas_setup"] = canvas_setup(s)
             done.append("canvas")
             self.save()
         if "check" not in done and not self.state.get("final_from"):
-            self.check()  # no canvas of the painter's: the picture is the canvas painted again from the log
+            # no canvas of the painter's: the picture is the canvas painted again from the log
+            if not self.check():  # the machine kept it from running: the work waits as it is, never "not finished"
+                log(f"{self.id}: {self.state['verdict']}; the runner stops, the work stays in finishing")
+                raise SystemExit(0)
             if (self.run / "check" / "replayed.png").exists():
                 shutil.copy2(self.run / "check" / "replayed.png", pkg / "final.png")
                 self.state["final_from"] = "replay"
@@ -626,33 +649,60 @@ class Work:
         tmp = pkg / "manifest.json.tmp"
         tmp.write_text(json.dumps(manifest, indent=1))
         tmp.replace(pkg / "manifest.json")
-        CURRENT.unlink(missing_ok=True)
-        if finished and a.commissioned:
-            frame_copy(pkg, self.id)
-        export_now()  # the finished work on the site at once; tools/push.sh takes it to the NAS (OPS-2, OPS-9)
-        event(f"work {self.id} {'finished' if finished else 'ended unfinished'}: {title or 'untitled'} "
-              f"({self.state.get('verdict') or 'the replay check follows'})")
+        # the terminal state first, then run/current: a runner that dies after this line leaves a work that has ended
+        # and no open one; one that dies before it leaves an open work the tick resumes (2026-12-04: the other order,
+        # and an export that raised, left iii-016 in "finishing" with no run/current)
         if finished:
             self.set("finished")
         else:
             self.set("not-finished", why=why)
+        CURRENT.unlink(missing_ok=True)
+        event(f"work {self.id} {'finished' if finished else 'ended unfinished'}: {title or 'untitled'} "
+              f"({self.state.get('verdict') or 'the replay check follows'})")
+        try:
+            if finished and a.commissioned:
+                frame_copy(pkg, self.id)
+            export_now()  # the finished work on the site at once; tools/push.sh takes it to the NAS (OPS-2, OPS-9)
+        except Exception as e:  # noqa: BLE001  (the work has ended; the tick exports again)
+            log(f"{self.id}: after the end: {type(e).__name__}: {e}")
         if "check" not in done:  # the work hangs and the studios are free: now the record of its replay
             self.check()
             export_now()
             event(f"work {self.id}: replay {self.state['verdict']}")
+        self.sweep()
 
-    def check(self):
-        """The replay check (engine/scripts/check_painting), within the limits; its verdict and report kept with the work."""
+    def sweep(self):
+        """What a work that has ended and been checked leaves in the studio and the run folder, in gigabytes: the
+        easel's saves (live.ckpt 9-16 GB, replay.ckpt 4-6 GB) and the check's folder. Until 2026-12-05 they stayed
+        until the studio's next work, a week on. Kept while the check has yet to run: it compares with the save."""
+        if self.state["state"] not in TERMINAL or "check" not in self.state.get("finish_done", []):
+            return
+        easel = self.artist.studio / "out" / "easel"
+        for f in [*easel.glob("*/live.ckpt*"), *easel.glob("*/replay.ckpt*")]:
+            f.unlink(missing_ok=True)
+        shutil.rmtree(self.run / "check", ignore_errors=True)
+        shutil.rmtree(self.run / "replay-target", ignore_errors=True)
+
+    def check(self) -> bool:
+        """The replay check (engine/scripts/check_painting), within the limits; its verdict and report kept with the
+        work. False if the machine kept it from running (NOT_RUN): then it is not marked done and can run again."""
         check = self.run / "check"
         shutil.rmtree(check, ignore_errors=True)
         h = self.state["hashes"].get("replay_easel")
-        try:
-            env, swapped = replay_env(h, self.run / "replay-target")
-        except RuntimeError as e:  # no copy of the work's replay easel: no check, and the canvas hangs all the same
-            verdict, swapped, text = f"check: not run: {e}", None, ""
+        swapped, text = None, ""
+        if why := resources.short("check"):
+            verdict = f"{NOT_RUN}{why}"
         else:
+            try:
+                env, swapped = replay_env(h, self.run / "replay-target")
+            except RuntimeError as e:  # no copy of the work's replay easel: no check, and the canvas hangs all the same
+                verdict, env = f"check: not run: {e}", None
+        if not why and env is not None:
+            # EASEL_GROUND_CACHE=off: the replay's own copy of each ground (4-8 GB a work, under the owner's
+            # ~/.cache) was written and almost never read again; nothing removed it (69 GB by 2026-12-05)
             out, stopped = run_check([str(CHECK_PAINTING), str(self.artist.studio), str(check)],
-                                     os.environ | {"EASEL_NO_BUILD": "1", "PATH": f"/opt/homebrew/opt/rustup/bin:{os.environ.get('PATH', '')}"} | env,
+                                     os.environ | {"EASEL_NO_BUILD": "1", "EASEL_GROUND_CACHE": "off",
+                                                   "PATH": f"/opt/homebrew/opt/rustup/bin:{os.environ.get('PATH', '')}"} | env,
                                      self.id)
             shutil.rmtree(self.run / "replay-target", ignore_errors=True)
             verdict = stopped or next((l for l in reversed(out.splitlines()) if l.startswith("check:")), "check: no verdict")
@@ -663,8 +713,13 @@ class Work:
         if swapped:
             self.state["replay_easel_swapped"] = swapped
         self.record_check(verdict, text)
-        self.state.setdefault("finish_done", []).append("check")
+        if verdict.startswith(NOT_RUN):
+            shutil.rmtree(check, ignore_errors=True)  # whatever it wrote before the machine stopped it
+            return False
+        if "check" not in self.state.setdefault("finish_done", []):
+            self.state["finish_done"].append("check")
         self.save()
+        return True
 
     def record_check(self, verdict: str, text: str):
         """The check's verdict in the work's state, its report (check.txt) in the run folder and the package, and
@@ -737,11 +792,19 @@ def export_now():
     """The public export (runner/export.py), with Pillow for the web copies of looks. The NAS's copy is tools/push.sh's
     (launchd, every 2 minutes): under launchd macOS lets Apple's rsync reach the NAS, not this python or what it starts."""
     # the runner's own Python (Homebrew's, with Pillow): a bare "python3" on a LaunchAgent's PATH is macOS's 3.9
-    r = subprocess.run([sys.executable, str(REPO / "runner" / "export.py")],
-                       capture_output=True, text=True, env=os.environ | {"ATELIER_DATA": str(DATA)})
+    if why := resources.short("export"):  # it copies the whole site (1.5 GB): on a full disk it only fails
+        r = subprocess.CompletedProcess([], 1, "", f"export: not run: {why}")
+    else:
+        r = subprocess.run([sys.executable, str(REPO / "runner" / "export.py")],
+                           capture_output=True, text=True, env=os.environ | {"ATELIER_DATA": str(DATA)})
     if r.returncode:
-        log(f"export failed ({r.returncode}): {(r.stderr or r.stdout).strip()[:500]}")
-        EXPORT_FAILED.write_text(f"{time.strftime('%F %T')} {(r.stderr or r.stdout).strip()[:500]}\n")
+        err = (r.stderr or r.stdout).strip()
+        err = err[:150] + " ... " + err[-350:] if len(err) > 500 else err  # a traceback's last lines say what failed
+        log(f"export failed ({r.returncode}): {err}")
+        try:
+            resources.write_atomic(EXPORT_FAILED, f"{time.strftime('%F %T')} {err}\n")
+        except OSError:
+            pass
     else:
         EXPORT_FAILED.unlink(missing_ok=True)
 
@@ -781,6 +844,7 @@ class Watcher(threading.Thread):
         self._over = False
         self.pending: set[str] = set()  # tool calls the model has sent that have no result yet
         self._ending = False            # the runner has ended the sitting itself (window, budget or context)
+        self.peak_gb, self._ticks = 0.0, 0  # the most memory the sitting's processes held (the easel grows: 16-60 GB)
 
     def stop(self):
         self._stop.set()
@@ -801,6 +865,15 @@ class Watcher(threading.Thread):
                 self.hits.append("no transcript appeared to audit")
                 self.kill()
                 return
+            self._ticks += 1
+            if self._ticks % 120 == 0:  # about every 2 minutes: measured and kept with the sitting, nothing stopped on it
+                try:
+                    gb = footprint_gb(self.proc.pid)
+                    if gb > check_max_gb() >= self.peak_gb:
+                        log(f"{self.work}: the sitting holds {gb:.0f} GB of memory, more than a replay may here ({check_max_gb():.0f})")
+                    self.peak_gb = max(self.peak_gb, gb)
+                except Exception:  # noqa: BLE001  (a measurement, never a reason to stop a sitting)
+                    pass
             self._stop.wait(1.0)
 
     def scan(self):

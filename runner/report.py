@@ -122,6 +122,33 @@ def report(hours: float) -> tuple[str, list[str]]:
     if crashes:
         needs.append(f"the runner logged {len(crashes)} crash line(s) (run/runner.log)")
 
+    # the machine and the works that have not ended: measured now, not read from the logs (2026-12-05: the report
+    # said "no work open" while iii-016 sat in finishing and the disk was full)
+    import resources
+    free = resources.free_gb()
+    lines += ["", "## Machine", f"- disk: {free:.0f} GB free (a new work needs {resources.floor('work'):.0f})"]
+    if free < resources.LOW_GB:
+        needs.append(f"the disk has {free:.0f} GB free: below {resources.floor('work'):.0f} no work starts (docs/operations.md, Disk)")
+    cur = (RUN / "current").read_text().strip() if (RUN / "current").exists() else None
+    for f in sorted(RUN.glob("*/state.json")):
+        try:
+            st = json.loads(f.read_text())
+        except (OSError, ValueError):
+            needs.append(f"{f.parent.name}: its state can't be read")
+            continue
+        id, state = f.parent.name, st.get("state")
+        if state in ("finished", "not-finished"):
+            if str(st.get("verdict", "")).startswith("check: not run: the machine") and f.stat().st_mtime > since.timestamp() - 6 * 86400:
+                needs.append(f"{id}: its replay check did not run ({st['verdict'][28:110]}): `atelier recheck {id}` before its studio's next work")
+            continue
+        lines.append(f"- {id} is open: {state}" + ("" if id == cur else " (NOT the open work: the tick takes it up)"))
+        if (st.get("auto_resume") or {}).get("parked"):
+            needs.append(f"{id} is parked in {state!r}: the tick resumed it three times without progress (`atelier status`)")
+        elif id != cur:
+            needs.append(f"{id} has not ended ({state}) and is not the open work")
+    if (RUN / "no-start").exists():
+        needs.append("no work started: " + (RUN / "no-start").read_text().strip()[:200])
+
     lines += ["", "## Needs a person"] + ([f"- {n}" for n in needs] or ["- nothing"])
     return "\n".join(lines) + "\n", needs
 
@@ -133,15 +160,23 @@ def notify(title: str, text: str):
 
 
 def main():
-    text, needs = report(24)
-    out = RUN / "reports"
-    out.mkdir(parents=True, exist_ok=True)
-    f = out / f"{datetime.now():%Y-%m-%d}.md"
-    f.write_text(text)
-    print(text)
+    # the notification first, the file after, each on its own: on 2026-12-04 the file could not be written (a full
+    # disk) and so nothing was said at all
+    try:
+        text, needs = report(24)
+    except Exception as e:  # noqa: BLE001  (a report that fails is itself the news)
+        notify("Atelier: the report FAILED", f"{type(e).__name__}: {e}"[:200])
+        raise
     fin = len(re.findall(r"^- \S+ .*\((?:replay|REPLAY)", text, re.M))
     notify("Atelier: nothing to do" if not needs else f"Atelier: {len(needs)} thing(s) need you",
            f"{fin} painting(s) finished. " + ("; ".join(needs)[:180] if needs else "All well."))
+    print(text)
+    try:
+        out = RUN / "reports"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / f"{datetime.now():%Y-%m-%d}.md").write_text(text)
+    except OSError as e:
+        notify("Atelier: the report could not be saved", str(e)[:200])
 
 
 if __name__ == "__main__":
