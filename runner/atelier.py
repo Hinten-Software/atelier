@@ -596,9 +596,9 @@ def cmd_gc(a):
     def size(p: Path) -> int:
         return int(subprocess.run(["/usr/bin/du", "-sk", str(p)], capture_output=True, text=True).stdout.split()[0]) * 1024 if p.exists() else 0
 
-    def go(what: str, n: int, do=None):
+    def go(what: str, n: int, do=None, least: int = 50 * 2**20):
         nonlocal total
-        if n >= 50 * 2**20:
+        if n >= least:
             total += n
             print(f"{n / 2**30:7.1f} GB  {what}")
             if a.delete and do:
@@ -622,6 +622,10 @@ def cmd_gc(a):
         if w.state["state"] in TERMINAL and "check" in w.state.get("finish_done", []):
             go(f"{w.id}: saves and check folder of a work that has ended and been checked", sum(size(p) for p in left), w.sweep if mine else
                lambda w=w: [shutil.rmtree(w.run / d, ignore_errors=True) for d in ("check", "replay-target")])
+        if w.state["state"] in TERMINAL:  # the sittings' raw streams: the package's transcript is the record kept
+            raw = [*w.run.glob("*.stream.jsonl")] + [s for s in (DATA / "works" / w.id / "sessions").glob("*.stream.jsonl")
+                                                     if s.with_name(s.name.replace(".stream.jsonl", ".jsonl")).exists()]
+            go(f"{w.id}: raw streams of its sittings", sum(size(p) for p in raw), lambda raw=raw: [p.unlink(missing_ok=True) for p in raw], least=1)
     r = subprocess.run(["git", "-C", str(REPO), "worktree", "list", "--porcelain"], capture_output=True, text=True).stdout
     trees = [Path(l.removeprefix("worktree ")) for l in r.splitlines() if l.startswith("worktree ")]
     for tree in trees[1:]:  # never the main checkout's (the first listed): the atelier runs on that build

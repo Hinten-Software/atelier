@@ -108,6 +108,9 @@ What grows, and what removes it:
 - the easel's saves in a studio (`out/easel/*/live.ckpt` 9-16 GB, `replay.ckpt` 4-6 GB): removed when the work has
   ended and its check has a verdict (`Work.sweep`); kept while a check is still to run (it compares with the save);
 - the check's folder (`run/<work>/check`) and `replay-target`: the same;
+- a sitting's raw stream (`run/<work>/<session>.stream.jsonl`, 40-50 MB): removed when the work ends and not kept
+  in its package (since 2026-12-05); the transcript in `works/<work>/sessions/` is the record. `atelier gc` removes
+  the ones older works left;
 - the replay's ground cache: none any more (`EASEL_GROUND_CACHE=off` for the check);
 - the painters' ground caches (`<root>/.cache/claude-paint/grounds/<build>/`): trimmed when the studio's next work
   starts, to the newest build's folder and 16 GB (`resources.trim_grounds`, `ATELIER_GROUNDS_GB`);

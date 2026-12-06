@@ -602,8 +602,9 @@ class Work:
             sessions = pkg / "sessions"
             sessions.mkdir(exist_ok=True)
             for rec in self.state["sittings"]:
-                for p in (Path(rec["transcript"]), self.run / f"{rec['session']}.stream.jsonl",
-                          self.run / f"{rec['session']}.replies.jsonl"):
+                # not the raw stream (run/<id>/<session>.stream.jsonl): the transcript holds the same sitting, and
+                # nothing reads the stream once the sitting's result is taken (sweep removes it)
+                for p in (Path(rec["transcript"]), self.run / f"{rec['session']}.replies.jsonl"):
                     if p.exists():
                         shutil.copy2(p, sessions / p.name)
             write_timeline(pkg, [Path(r["transcript"]) for r in self.state["sittings"]])
@@ -676,7 +677,11 @@ class Work:
         """What a work that has ended and been checked leaves in the studio and the run folder, in gigabytes: the
         easel's saves (live.ckpt 9-16 GB, replay.ckpt 4-6 GB) and the check's folder. Until 2026-12-05 they stayed
         until the studio's next work, a week on. Kept while the check has yet to run: it compares with the save."""
-        if self.state["state"] not in TERMINAL or "check" not in self.state.get("finish_done", []):
+        if self.state["state"] not in TERMINAL:
+            return
+        for f in self.run.glob("*.stream.jsonl"):  # a sitting's raw output (40-50 MB): read once, for its result
+            f.unlink(missing_ok=True)
+        if "check" not in self.state.get("finish_done", []):
             return
         easel = self.artist.studio / "out" / "easel"
         for f in [*easel.glob("*/live.ckpt*"), *easel.glob("*/replay.ckpt*")]:
