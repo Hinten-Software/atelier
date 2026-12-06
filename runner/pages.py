@@ -135,7 +135,7 @@ def walls(d, looks, a):
             grid = f'<div class="walls">{"".join(fs)}</div>'
             count = f"{len(fs)} {'painting' if len(fs) == 1 else 'paintings'}"
             kids.append(f'<section class="season"><h2 class="state">{esc(name)}</h2>{grid}</section>' if k == 0 else
-                        f'<details class="season"><summary class="state">{esc(name)} · {count}</summary>{grid}</details>')
+                        f'<details class="season" open><summary class="state">{esc(name)} · {count}</summary>{grid}</details>')
     else:
         kids += [f for _, f in figs]
     if at_birth:

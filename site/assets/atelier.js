@@ -335,7 +335,7 @@ async function walls() {
     el("img", { src: finalImg(w, true), alt: w.title || "Untitled", loading: "lazy", onclick: () => lightbox(all, k) }),
     el("figcaption", {}, el("a", { href: workHref(w), class: "t", textContent: w.title || "Untitled" }),
       el("div", { class: "state", textContent: `painting ${no(w)}${w.date ? " · " + day(w.date) : ""}${w.cm ? " · " + cm(w.cm[0]) + " × " + cm(w.cm[1]) + " cm" : ""}` }))));
-  // a year of paintings stays easy to walk through: the current season on the wall, each earlier one folded under its
+  // a year of paintings stays easy to walk through: the paintings grouped by season, each earlier one foldable under its
   // name (2026-10-13). While everything is from one season, the wall is as it always was.
   const seasons = [];
   done.forEach((w, k) => { const s = season(w.date); if (!seasons.length || seasons.at(-1).name !== s) seasons.push({ name: s, figs: [] }); seasons.at(-1).figs.push(figs[k]); });
@@ -345,7 +345,7 @@ async function walls() {
       const grid = el("div", { class: "walls" }, ...s.figs);
       const count = `${s.figs.length} ${s.figs.length === 1 ? "painting" : "paintings"}`;
       kids.push(k === 0 ? el("section", { class: "season" }, el("h2", { class: "state", textContent: s.name }), grid)
-        : el("details", { class: "season" }, el("summary", { class: "state", textContent: `${s.name} · ${count}` }), grid));
+        : el("details", { class: "season", open: true }, el("summary", { class: "state", textContent: `${s.name} · ${count}` }), grid));
     });
   } else {
     kids.push(...figs);

@@ -130,7 +130,7 @@ footer nav a { margin-right: 16px; }
 .essay-item { margin: .6em 0; }
 .frontis { max-width: 38rem; margin: -4vh 0 8vh; }
 
-/* the walls by season, once there is more than one: the current one hangs, earlier ones are folded under their name */
+/* the walls by season, once there is more than one: every season hangs open under its name; an earlier one can be folded (open since 2026-12-06: folded, a studio looked empty) */
 .walls.seasons { display: block; padding: 3vh 0 10vh; }
 .season > .walls { padding: 2vh 0 4vh; }
 .season h2.state, .season summary { font: 13px/1.4 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0; }
